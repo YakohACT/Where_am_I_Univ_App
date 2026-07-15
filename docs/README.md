@@ -38,5 +38,3 @@ java -jar plantuml.jar -tsvg *.puml
 - **2つの推定系統**:
   - 位置登録画面（PCA散布図）: `LocationService` の 82次元記述子 + PCA射影
   - 現在地識別（カメラボタン）: 32×32グレースケール + コサイン類似度
-- **本番 / テスト**: `no10`(=本番, 撮影分をDB保存) と `no09_test`(撮影分を保存しない) で
-  `LocationService.register()` の挙動のみ異なる。
