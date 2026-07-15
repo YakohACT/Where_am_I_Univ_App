@@ -16,10 +16,31 @@ DBファイルパスを省略すると node_data.db を参照します。
     - pca_y  : PCA第2主成分への射影
 """
 
+import re
 import sys
 import sqlite3
 
 DB_PATH = sys.argv[1] if len(sys.argv) > 1 else "node_data.db"
+
+
+def _quote_ident(name):
+    """SQLite識別子（テーブル名）を安全にクォートする。
+
+    テーブル名はDBファイル自体から取得するため、実機など外部から
+    持ち込んだDBに細工された名前が含まれていてもSQLに混ざらないよう
+    " を "" にエスケープしたうえで二重引用符で囲む。
+    """
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _safe_filename(name):
+    """テーブル名からCSV出力に使える安全なファイル名を作る。
+
+    パス区切りや特殊文字を除去し、カレントディレクトリ外への
+    書き込み（../ などのパストラバーサル）を防ぐ。
+    """
+    cleaned = re.sub(r"[^0-9A-Za-z_.-]", "_", str(name)).strip(".")
+    return cleaned or "table"
 
 
 def main():
@@ -53,7 +74,7 @@ def main():
         print(f"--- テーブル名: {t} のデータ ---")
         if use_pandas:
             import pandas as pd
-            df = pd.read_sql_query(f"SELECT * FROM {t}", conn)
+            df = pd.read_sql_query(f"SELECT * FROM {_quote_ident(t)}", conn)
             # vector 列は長いので先頭だけ表示
             if "vector" in df.columns:
                 df_disp = df.copy()
@@ -68,15 +89,15 @@ def main():
                 print(df.to_string())
 
             # CSV 出力
-            csv_name = f"{t}_exported.csv"
+            csv_name = f"{_safe_filename(t)}_exported.csv"
             df.to_csv(csv_name, index=False)
             print("-" * 50)
             print(f"→ {csv_name} に CSV出力しました。")
         else:
-            cur.execute(f"PRAGMA table_info({t})")
+            cur.execute(f"PRAGMA table_info({_quote_ident(t)})")
             cols = [c[1] for c in cur.fetchall()]
             print("\t".join(cols))
-            cur.execute(f"SELECT * FROM {t}")
+            cur.execute(f"SELECT * FROM {_quote_ident(t)}")
             for row in cur.fetchall():
                 cells = []
                 for col, val in zip(cols, row):

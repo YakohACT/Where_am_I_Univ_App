@@ -85,9 +85,9 @@ class LocationService {
     return '$lower↔${lower + 1}階(階段)';
   }
 
-  /// 登録/アップロード時に選べる階層の候補（1階〜5階＋各階段）
+  /// 登録/アップロード時に選べる階層の候補（1階〜4階＋各階段）
   static const List<double> floorOptions = [
-    1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0,
+    1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0
   ];
 
   /// アプリ名等から画像ファイル名で既存ノードを引く
@@ -443,22 +443,29 @@ class LocationService {
     Map<String, int>? wifi,
     double z = 1.0, // 階層（1=1階, 1.5=1↔2階の階段, 2=2階, ...）
   }) async {
-    // 適当に割り振るID（既存 id<100 と衝突しない大きな正の整数）
-    final id = 100 +
-        (DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF);
-    await _db!.insert(
-      'embeddings',
-      {
-        'id': id,
-        'name': name,
-        'vector': est.vector.map((e) => e.toStringAsFixed(6)).join(','),
-        'pca_x': est.pcaX,
-        'pca_y': est.pcaY,
-        'wifi': (wifi == null || wifi.isEmpty) ? null : jsonEncode(wifi),
-        'z': z,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    // 収集データのID（既存 id<100 と衝突しない100以上の連番）。
+    // 時刻由来のIDは衝突しうるため、トランザクション内で MAX(id)+1 を
+    // 採番し、万一の重複時も replace で既存行を上書きせず失敗させる。
+    final id = await _db!.transaction<int>((txn) async {
+      final next = Sqflite.firstIntValue(await txn.rawQuery(
+            'SELECT COALESCE(MAX(id) + 1, 100) FROM embeddings WHERE id >= 100',
+          )) ??
+          100;
+      await txn.insert(
+        'embeddings',
+        {
+          'id': next,
+          'name': name,
+          'vector': est.vector.map((e) => e.toStringAsFixed(6)).join(','),
+          'pca_x': est.pcaX,
+          'pca_y': est.pcaY,
+          'wifi': (wifi == null || wifi.isEmpty) ? null : jsonEncode(wifi),
+          'z': z,
+        },
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      return next;
+    });
     return NodePoint(
       id: id,
       name: name,

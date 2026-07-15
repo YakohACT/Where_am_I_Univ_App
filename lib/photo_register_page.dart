@@ -64,8 +64,9 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
         _cameraReady = true;
       });
     } catch (e) {
+      debugPrint('camera init failed: $e');
       if (!mounted) return;
-      setState(() => _cameraError = 'カメラ初期化に失敗: $e');
+      setState(() => _cameraError = 'カメラ初期化に失敗しました');
     }
   }
 
@@ -109,10 +110,11 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
         _processing = false;
       });
     } catch (e) {
+      debugPrint('capture failed: $e');
       setState(() => _processing = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('撮影に失敗しました: $e')),
+          const SnackBar(content: Text('撮影に失敗しました')),
         );
       }
     }

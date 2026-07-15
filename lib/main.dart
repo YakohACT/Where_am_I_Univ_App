@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:image_picker/image_picker.dart';
 import 'location_service.dart';
 import 'photo_register_page.dart';
@@ -21,9 +22,23 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'Network Detail View',
       debugShowCheckedModeBanner: false,
+      // 日本語ロケールを宣言する。これが無いと既定の en_US 解決になり、
+      // 漢字が簡体字(Noto Sans CJK SC)の字形にフォールバックして不自然になる。
+      locale: const Locale('ja', 'JP'),
+      supportedLocales: const [
+        Locale('ja', 'JP'),
+        Locale('en', 'US'),
+      ],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       theme: ThemeData(
         useMaterial3: true,
         scaffoldBackgroundColor: Colors.white,
+        // 同梱の日本語フォント。端末のフォント事情に依存せず自然な字形にする。
+        fontFamily: 'NotoSansJP',
       ),
       home: const GraphPage(),
     );
@@ -319,10 +334,11 @@ class _GraphPageState extends State<GraphPage> {
         if (mounted) setState(() => _matchBanner = null);
       });
     } catch (e) {
+      debugPrint('identifyByPhoto failed: $e');
       if (!mounted) return;
       setState(() => _identifying = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('カメラの起動に失敗しました: $e')),
+        const SnackBar(content: Text('カメラの起動に失敗しました')),
       );
     }
   }
