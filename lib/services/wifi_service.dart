@@ -13,16 +13,28 @@ class WifiService {
   WifiService._();
   static final WifiService instance = WifiService._();
 
+  Future<void>? _permissionFuture;
+
+  /// WiFiスキャンに必要な権限を要求する（アプリ起動中は初回のみ。2回目以降は即完了）。
+  ///
+  /// カメラ起動など別の画面を出す前に呼んでおくと、権限ダイアログと重ならない。
+  Future<void> ensurePermissions() {
+    if (!Platform.isAndroid) return Future.value();
+    return _permissionFuture ??= [
+      // 位置情報権限（WiFiスキャンに必須）と Android 13+ の近接WiFi権限
+      Permission.locationWhenInUse,
+      Permission.nearbyWifiDevices,
+    ].request().then<void>((_) {}, onError: (Object e) {
+      _permissionFuture = null; // 失敗時は次回やり直す
+    });
+  }
+
   /// 周辺APをスキャンして {bssid: rssi(dBm)} を返す。失敗時は {}。
   Future<Map<String, int>> scan() async {
     if (!Platform.isAndroid) return {}; // iOS等はWiFiスキャン不可
 
     try {
-      // 位置情報権限（WiFiスキャンに必須）と Android 13+ の近接WiFi権限を要求
-      await [
-        Permission.locationWhenInUse,
-        Permission.nearbyWifiDevices,
-      ].request();
+      await ensurePermissions();
 
       // スキャン可否を確認（必要なら権限ダイアログを出す）
       final can = await WiFiScan.instance.canStartScan();

@@ -54,7 +54,9 @@ class _DataManagerPageState extends State<DataManagerPage> {
 
   // ─── 画像ファイルからアップロード ───────────────────────
   Future<void> _uploadFromFiles() async {
-    final List<XFile> files = await _picker.pickMultiImage();
+    // 記述子は 48×48 に縮小して使うので、端末側で縮小してから受け取る
+    final List<XFile> files =
+        await _picker.pickMultiImage(maxWidth: kAnalysisImageMaxWidth);
     if (files.isEmpty) return;
     if (!mounted) return;
 

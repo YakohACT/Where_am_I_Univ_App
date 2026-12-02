@@ -89,19 +89,19 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
   Future<void> _captureAndEstimate() async {
     if (_camera == null || !_cameraReady || _processing) return;
     setState(() => _processing = true);
+    // 撮影地点のWiFi指紋（画像と併用して登録）。スキャン待ちの間に撮影・解析を進める
+    final wifiFuture = WifiService.instance.scan();
     try {
       final shot = await _camera!.takePicture();
       final bytes = await File(shot.path).readAsBytes();
-      final est = LocationService.instance.estimate(bytes);
+      final (est, wifi) =
+          await (LocationService.instance.estimate(bytes), wifiFuture).wait;
+      if (!mounted) return;
       if (est == null) {
-        if (!mounted) return;
         setState(() => _processing = false);
         _showSnack('画像を解析できませんでした');
         return;
       }
-      // 撮影地点のWiFi指紋も取得（画像と併用して登録）
-      final wifi = await WifiService.instance.scan();
-      if (!mounted) return;
       setState(() {
         _captured = File(shot.path);
         _est = est;

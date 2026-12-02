@@ -114,14 +114,23 @@ class EmbeddingRepository {
     await batch.commit(noResult: true);
   }
 
-  /// 既存ノードが1件も無ければまとめて挿入する
-  Future<void> ensureBaseRows(List<EmbeddingRow> rows) async {
-    final count = Sqflite.firstIntValue(await _db.rawQuery(
-          'SELECT COUNT(*) FROM $_table WHERE id < ?',
-          [kCollectedIdStart],
-        )) ??
-        0;
-    if (count > 0) return;
+  /// 保存済みの既存ノード（id<[kCollectedIdStart]）の記述子を id → vector で返す
+  Future<Map<int, List<double>>> baseVectors() async {
+    final rows = await _db.query(
+      _table,
+      columns: ['id', 'vector'],
+      where: 'id < ?',
+      whereArgs: [kCollectedIdStart],
+    );
+    return {
+      for (final r in rows)
+        if (r['vector'] != null)
+          r['id'] as int: _parseVector(r['vector'] as String),
+    };
+  }
+
+  /// 既存ノードをまとめて保存（同じIDの行は置き換える）
+  Future<void> upsertBaseRows(List<EmbeddingRow> rows) async {
     final batch = _db.batch();
     for (final r in rows) {
       batch.insert(_table, _toMap(r),
@@ -211,13 +220,16 @@ class EmbeddingRepository {
       id: r['id'] as int,
       name: (r['name'] as String?) ?? '',
       nodeKey: r['node_key'] as String?,
-      vector: vstr?.split(',').map((e) => double.tryParse(e) ?? 0.0).toList(),
+      vector: vstr == null ? null : _parseVector(vstr),
       pcaX: (r['pca_x'] as num?)?.toDouble() ?? 0,
       pcaY: (r['pca_y'] as num?)?.toDouble() ?? 0,
       wifi: _decodeWifi(r['wifi'] as String?),
       z: (r['z'] as num?)?.toDouble() ?? 1.0,
     );
   }
+
+  static List<double> _parseVector(String s) =>
+      s.split(',').map((e) => double.tryParse(e) ?? 0.0).toList();
 
   static Map<String, int> _decodeWifi(String? json) {
     if (json == null || json.isEmpty) return {};

@@ -34,8 +34,9 @@ class _GraphPageState extends State<GraphPage> {
 
   final ImagePicker _picker = ImagePicker();
 
-  // 画像識別（類似度判定）用
-  bool _identifying = false; // 判定処理中フラグ
+  // 画像識別（類似度判定）・画面遷移の準備など、待ち時間のある処理の状態
+  bool _photoFlowActive = false; // 撮影〜判定の途中（二重起動防止）
+  String? _busyMessage; // 非nullの間、画面全体に処理中オーバーレイを出す
   String? _matchBanner; // 判定結果バナー文言（一定時間表示）
   Timer? _bannerTimer;
 
@@ -43,9 +44,9 @@ class _GraphPageState extends State<GraphPage> {
   void initState() {
     super.initState();
     // 埋め込み・PCA・DBを先に準備しておく（失敗しても利用時に再試行される）
-    LocationService.instance
-        .init()
-        .catchError((Object e) => debugPrint('LocationService.init failed: $e'));
+    LocationService.instance.init().catchError(
+      (Object e) => debugPrint('LocationService.init failed: $e'),
+    );
   }
 
   @override
@@ -54,19 +55,38 @@ class _GraphPageState extends State<GraphPage> {
     super.dispose();
   }
 
+  void _setBusy(String? message) => setState(() => _busyMessage = message);
+
   void _showSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   // ─── カメラで撮影 → 画像＋WiFiでDB全件と照合し場所を推定（option B）──
   Future<void> _identifyByPhoto() async {
+    if (_photoFlowActive) return;
+    _photoFlowActive = true;
+    try {
+      await _runPhotoIdentification();
+    } finally {
+      _photoFlowActive = false;
+      if (mounted && _busyMessage != null) _setBusy(null);
+    }
+  }
+
+  Future<void> _runPhotoIdentification() async {
+    // 現在地のWiFi指紋（Android。失敗時は空→画像のみで推定）。
+    // 権限ダイアログをカメラより先に済ませ、撮影している間にスキャンを進めておく。
+    await WifiService.instance.ensurePermissions();
+    final wifiFuture = WifiService.instance.scan();
+
     final XFile? photo;
     try {
       photo = await _picker.pickImage(
         source: ImageSource.camera,
-        maxWidth: 1600,
+        // 記述子は 48×48 に縮小して使うため、大きな画像は読み込み時間の無駄になる
+        maxWidth: kAnalysisImageMaxWidth,
         imageQuality: 85,
       );
     } catch (e) {
@@ -76,13 +96,19 @@ class _GraphPageState extends State<GraphPage> {
     }
     if (photo == null || !mounted) return; // キャンセル
 
-    setState(() => _identifying = true);
+    _setBusy('画像を解析中...');
     try {
       final queryBytes = await File(photo.path).readAsBytes();
-      // 現在地のWiFi指紋を取得（Android。失敗時は空→画像のみで推定）
-      final wifi = await WifiService.instance.scan();
-      final match =
-          await LocationService.instance.identifyFromDb(queryBytes, wifi: wifi);
+      final (feat, wifi) = await (
+        LocationService.instance.describe(queryBytes),
+        wifiFuture,
+      ).wait;
+      if (!mounted) return;
+      if (feat == null) {
+        _showSnack('撮影画像を解析できませんでした');
+        return;
+      }
+      final match = await LocationService.instance.identify(feat, wifi: wifi);
       if (!mounted) return;
       if (match == null) {
         _showSnack('撮影画像を解析できませんでした');
@@ -92,8 +118,6 @@ class _GraphPageState extends State<GraphPage> {
     } catch (e) {
       debugPrint('identifyByPhoto failed: $e');
       if (mounted) _showSnack('現在地の推定に失敗しました');
-    } finally {
-      if (mounted) setState(() => _identifying = false);
     }
   }
 
@@ -129,6 +153,8 @@ class _GraphPageState extends State<GraphPage> {
 
   // ─── 「新しい写真の位置登録」画面へ遷移 ──────────────────
   Future<void> _openPhotoRegister(FloorNode node) async {
+    if (_busyMessage != null) return;
+    _setBusy('準備中...');
     try {
       // 散布図に必要な埋め込み・PCAの準備が終わるまで待機
       await LocationService.instance.init();
@@ -136,6 +162,8 @@ class _GraphPageState extends State<GraphPage> {
       debugPrint('LocationService.init failed: $e');
       if (mounted) _showSnack('データの準備に失敗しました');
       return;
+    } finally {
+      if (mounted) _setBusy(null);
     }
     if (!mounted) return;
 
@@ -245,7 +273,7 @@ class _GraphPageState extends State<GraphPage> {
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: GestureDetector(
-              onTap: _identifying ? null : _identifyByPhoto,
+              onTap: _busyMessage != null ? null : _identifyByPhoto,
               child: Container(
                 width: 44,
                 height: 44,
@@ -281,14 +309,17 @@ class _GraphPageState extends State<GraphPage> {
                           );
                           return GestureDetector(
                             onTapUp: (d) => _onTap(d, size),
-                            child: CustomPaint(
-                              size: size,
-                              painter: GraphPainter(
-                                graph: _graph,
-                                selectedNodeId: selected?.id,
-                                startNodeId: _startNodeId,
-                                goalNodeId: _goalNodeId,
-                                path: _path,
+                            // バナー・オーバーレイの表示切替でグラフを描き直さない
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                size: size,
+                                painter: GraphPainter(
+                                  graph: _graph,
+                                  selectedNodeId: selected?.id,
+                                  startNodeId: _startNodeId,
+                                  goalNodeId: _goalNodeId,
+                                  path: _path,
+                                ),
                               ),
                             ),
                           );
@@ -349,18 +380,18 @@ class _GraphPageState extends State<GraphPage> {
             ),
 
           // ── 判定処理中のオーバーレイ ──
-          if (_identifying)
+          if (_busyMessage != null)
             Positioned.fill(
               child: Container(
                 color: Colors.black38,
-                child: const Center(
+                child: Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      CircularProgressIndicator(color: Colors.white),
-                      SizedBox(height: 16),
+                      const CircularProgressIndicator(color: Colors.white),
+                      const SizedBox(height: 16),
                       Text(
-                        '画像を解析中...',
+                        _busyMessage!,
                         style: TextStyle(color: Colors.white, fontSize: 16),
                       ),
                     ],

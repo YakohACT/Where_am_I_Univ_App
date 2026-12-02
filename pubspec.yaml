@@ -74,6 +74,8 @@ flutter:
   # 日本語フォント（Noto Sans JP / SIL Open Font License 1.1）
   # バリアブルフォントから wght=400 / 700 の静的インスタンスを生成して同梱。
   # 端末のフォールバック（簡体字字形など）に依存せず自然な日本語表示にする。
+  # 容量削減のため JIS 第1・第2水準＋アプリ内の使用文字にサブセット化している
+  # （各 5.8MB → 2.3MB）。作り直しは tool/subset_fonts.py を参照。
   fonts:
     - family: NotoSansJP
       fonts:
