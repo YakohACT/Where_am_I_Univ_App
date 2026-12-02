@@ -1,4 +1,4 @@
-# 設計図 (no10)
+# 設計図
 
 屋内ナビゲーションアプリ (A* Path Finder / Network Detail View) の設計図一式です。
 すべて [PlantUML](https://plantuml.com/) 形式 (`.puml`) で記述しています。
@@ -14,22 +14,6 @@
 | [05_er_database.puml](05_er_database.puml) | ER図 | SQLite `node_data.db` の `embeddings` テーブル定義 |
 | [06_component.puml](06_component.puml) | コンポーネント図 | システム全体構成（層・外部パッケージ・Python） |
 
-## 画像への変換方法
-
-### 方法1: PlantUML CLI（要 Java + plantuml.jar）
-```bash
-cd no10/docs
-# 全 .puml を PNG に変換
-java -jar plantuml.jar *.puml
-# SVG にする場合
-java -jar plantuml.jar -tsvg *.puml
-```
-
-### 方法2: VS Code 拡張
-`PlantUML`（jebbs）拡張をインストールし、`.puml` を開いて `Alt+D` でプレビュー。
-
-### 方法3: オンライン
-[PlantUML Web Server](https://www.plantuml.com/plantuml/uml/) に `.puml` の中身を貼り付け。
 
 ## アーキテクチャ概要
 
