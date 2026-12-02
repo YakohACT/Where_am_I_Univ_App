@@ -8,12 +8,15 @@ node_data.db (SQLite) の中身を確認するツール。
 DBファイルパスを省略すると node_data.db を参照します。
 実機から取得した node_data.db を引数に渡して中身を確認できます。
 
-スキーマ:  embeddings(id, name, vector, pca_x, pca_y)
-    - id     : ノードID（既存ノードは 0〜17、撮影追加分は大きな整数）
-    - name   : ノード名
-    - vector : 画像埋め込み（カンマ区切りの数値列）
-    - pca_x  : PCA第1主成分への射影
-    - pca_y  : PCA第2主成分への射影
+スキーマ:  embeddings(id, name, vector, pca_x, pca_y, wifi, z, node_key)
+    - id       : ノードID（既存ノードは 0〜17、収集データは 100 以上の連番）
+    - name     : ノード名
+    - vector   : 画像埋め込み（カンマ区切りの数値列）
+    - pca_x    : PCA第1主成分への射影
+    - pca_y    : PCA第2主成分への射影
+    - wifi     : WiFi指紋 {bssid: rssi} のJSON（無ければ NULL）
+    - z        : 階層（1=1階, 1.5=1↔2階の階段, 2=2階, ...）
+    - node_key : 対応するグラフ上のノード "階:ID"（例 "1:ev1"。不明なら NULL）
 """
 
 import re

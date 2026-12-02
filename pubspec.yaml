@@ -37,7 +37,6 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   image_picker: ^1.2.2
-  path_provider: ^2.1.5
   image: ^4.9.1
   camera: ^0.12.0+1
   sqflite: ^2.4.3
@@ -70,7 +69,7 @@ flutter:
   uses-material-design: true
 
   assets:
-    - lib/images/
+    - assets/images/
 
   # 日本語フォント（Noto Sans JP / SIL Open Font License 1.1）
   # バリアブルフォントから wght=400 / 700 の静的インスタンスを生成して同梱。
@@ -78,9 +77,9 @@ flutter:
   fonts:
     - family: NotoSansJP
       fonts:
-        - asset: lib/fonts/NotoSansJP-Regular.ttf
+        - asset: assets/fonts/NotoSansJP-Regular.ttf
           weight: 400
-        - asset: lib/fonts/NotoSansJP-Bold.ttf
+        - asset: assets/fonts/NotoSansJP-Bold.ttf
           weight: 700
 
   # To add assets to your application, add an assets section, like this:

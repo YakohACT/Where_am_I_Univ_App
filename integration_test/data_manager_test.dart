@@ -5,7 +5,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:astar_pathfinder/location_service.dart';
+import 'package:astar_pathfinder/services/location_service.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -15,7 +15,7 @@ void main() {
     await svc.init();
 
     // スマホの画像ファイルの代わりにバンドル画像をバイト列として使用
-    final data = await rootBundle.load('lib/images/ev.png');
+    final data = await rootBundle.load('assets/images/ev.png');
     final bytes = data.buffer.asUint8List();
 
     // 既存データは全て1階(z=1)であること
