@@ -125,14 +125,18 @@ class _GraphPageState extends State<GraphPage> {
     // 一致したDB行をグラフ上のノードへ対応付け（ノードキーで一意に解決）
     final ref = CampusMap.byKey(match.nodeKey);
 
-    final percent = match.similarity.clamp(0.0, 1.0) * 100;
     final label = ref?.node.label ?? match.name;
+    final floor = ref != null
+        ? CampusMap.floorLabel(ref.floor.toDouble())
+        : CampusMap.floorLabel(match.z);
+    final confidence = (match.confidence * 100).toStringAsFixed(0);
+    String pct(double? v) => '${((v ?? 0) * 100).toStringAsFixed(0)}%';
+    // 画像/WiFiの内訳（使った方だけ）
+    final method = [
+      if (match.imageSim != null) '画像${pct(match.imageSim)}',
+      if (match.usedWifi) 'WiFi${pct(match.wifiSim)}',
+    ].join(' + ');
     final source = match.isBase ? '既存' : '蓄積';
-    final floor = CampusMap.floorLabel(match.z);
-    // 画像/WiFiの内訳（WiFi併用時のみ）
-    final method = match.usedWifi
-        ? '画像${(match.imageSim * 100).toStringAsFixed(0)}% + WiFi${((match.wifiSim ?? 0) * 100).toStringAsFixed(0)}%'
-        : '画像のみ';
 
     setState(() {
       if (ref != null) {
@@ -141,7 +145,7 @@ class _GraphPageState extends State<GraphPage> {
         _selectedNode = ref.node; // 最類似ノードを選択状態に
       }
       _matchBanner =
-          '推定地点: $label ($floor)  (一致度 ${percent.toStringAsFixed(1)}% / $source / $method)';
+          '推定地点: $label ($floor)  (確信度 $confidence% / $method / $source)';
     });
 
     // 一定時間後にバナーを消す

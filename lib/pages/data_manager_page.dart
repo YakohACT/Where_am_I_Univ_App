@@ -364,7 +364,11 @@ class _DataManagerPageState extends State<DataManagerPage> {
   }
 
   Widget _tile(DbEntry e) {
-    final wifi = e.wifiCount > 0 ? 'WiFi ${e.wifiCount}件' : '画像のみ';
+    // 照合に使える手がかり（旧形式で画像特徴が無い行は WiFi のみで照合される）
+    final cues = [
+      if (e.hasImageFeature) '画像' else '画像なし(旧形式)',
+      if (e.wifiCount > 0) 'WiFi ${e.wifiCount}件',
+    ].join('+');
     final node = CampusMap.byKey(e.nodeKey);
     final nodeText = node == null ? 'ノード未対応' : '${node.floor}階 ${node.node.id}';
     return ListTile(
@@ -380,7 +384,7 @@ class _DataManagerPageState extends State<DataManagerPage> {
           style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(
         'ID: ${e.id} ｜ ${CampusMap.floorLabel(e.z)} ｜ $nodeText ｜ '
-        'pca(${e.pcaX.toStringAsFixed(1)}, ${e.pcaY.toStringAsFixed(1)}) ｜ $wifi'
+        'pca(${e.pcaX.toStringAsFixed(1)}, ${e.pcaY.toStringAsFixed(1)}) ｜ $cues'
         '${e.isBase ? ' ｜ 既存' : ''}',
         style: const TextStyle(fontSize: 12),
       ),

@@ -5,18 +5,37 @@ import 'package:image/image.dart' as img;
 
 /// 画像記述子の抽出（プラットフォーム非依存の純Dart）。
 ///
-/// カラーヒストグラム(18) + ブロック平均RGB(48) + ブロック輝度標準偏差(16)
+/// - v1（旧）: 48×48 に最近傍で引き伸ばし縮小 →
+///   カラーヒストグラム(18) + ブロック平均RGB(48) + ブロック輝度標準偏差(16) = 82次元
+/// - v2（現行）: 3:4 に中央切り出し → 48×48 に面積平均で縮小 →
+///   v1 と同じ色・テクスチャ特徴(82) + 勾配方向ヒストグラム HOG(4×4ブロック×8方向=128)
+///   = 210次元。HOG は輪郭の向きを数えるため、照明（明るさ・色温度）の変化に強い。
 class ImageDescriptor {
   ImageDescriptor._();
+
+  /// 現行の記述子バージョン（DBの desc_version 列に保存する）
+  static const int version = 2;
 
   static const int imgSize = 48; // リサイズ後の一辺
   static const int histBins = 6; // チャンネルごとのヒストグラムbin数
   static const int blocks = 4; // 一辺のブロック分割数（4x4）
+  static const int hogBins = 8; // 勾配方向のbin数（0〜180°）
 
-  static const int dim = histBins * 3 + blocks * blocks * 3 + blocks * blocks;
+  /// 切り出す縦横比（幅/高さ）。既存ノードの写真（225×300）に合わせて縦長 3:4。
+  static const double aspect = 3 / 4;
+
+  static const int _colorDim =
+      histBins * 3 + blocks * blocks * 3 + blocks * blocks;
+  static const int _hogDim = blocks * blocks * hogBins;
+
+  /// 現行バージョンの次元数
+  static const int dim = _colorDim + _hogDim;
+
+  /// 指定バージョンの次元数
+  static int dimOf(int version) => version == 1 ? _colorDim : dim;
 
   /// 画像バイト列から記述子を抽出。デコードできなければ null。
-  static List<double>? extract(Uint8List bytes) {
+  static List<double>? extract(Uint8List bytes, {int version = version}) {
     img.Image? decoded;
     try {
       // 壊れた/未対応のデータでは null ではなく例外になる形式があるため吸収する
@@ -25,8 +44,37 @@ class ImageDescriptor {
       return null;
     }
     if (decoded == null) return null;
-    final im = img.copyResize(decoded, width: imgSize, height: imgSize);
+    if (version == 1) {
+      return _colorFeatures(
+          img.copyResize(decoded, width: imgSize, height: imgSize));
+    }
+    // 向き（EXIF）を反映してから切り出す（copyResize だけでは切り出し前に反映されない）
+    final oriented = img.bakeOrientation(decoded);
+    final im = img.copyResize(
+      _centerCrop(oriented, aspect),
+      width: imgSize,
+      height: imgSize,
+      interpolation: img.Interpolation.average,
+    );
+    return [..._colorFeatures(im), ..._hogFeatures(im)];
+  }
 
+  /// 縦横比 [ratio]（幅/高さ）になるよう中央を切り出す
+  static img.Image _centerCrop(img.Image im, double ratio) {
+    final r = im.width / im.height;
+    if ((r - ratio).abs() < 1e-3) return im;
+    if (r > ratio) {
+      final w = (im.height * ratio).round();
+      return img.copyCrop(im,
+          x: (im.width - w) ~/ 2, y: 0, width: w, height: im.height);
+    }
+    final h = (im.width / ratio).round();
+    return img.copyCrop(im,
+        x: 0, y: (im.height - h) ~/ 2, width: im.width, height: h);
+  }
+
+  /// カラーヒストグラム(18) + ブロック平均RGB(48) + ブロック輝度標準偏差(16)
+  static List<double> _colorFeatures(img.Image im) {
     final hist = List<double>.filled(histBins * 3, 0);
     final blockSum = List<double>.filled(blocks * blocks * 3, 0);
     final blockGray =
@@ -86,6 +134,44 @@ class ImageDescriptor {
     }
 
     return feat;
+  }
+
+  /// 勾配方向ヒストグラム（HOG）: 4×4 ブロック × 8方向（0〜180°、勾配の大きさで加重）。
+  /// ブロックごとに L2 正規化するので、照明の強弱に左右されにくい。
+  static List<double> _hogFeatures(img.Image im) {
+    final gray = List<double>.filled(imgSize * imgSize, 0);
+    for (int y = 0; y < imgSize; y++) {
+      for (int x = 0; x < imgSize; x++) {
+        final p = im.getPixel(x, y);
+        gray[y * imgSize + x] = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+      }
+    }
+    const blockPx = imgSize ~/ blocks;
+    final hog = List<double>.filled(_hogDim, 0);
+    for (int y = 1; y < imgSize - 1; y++) {
+      for (int x = 1; x < imgSize - 1; x++) {
+        final gx = gray[y * imgSize + x + 1] - gray[y * imgSize + x - 1];
+        final gy = gray[(y + 1) * imgSize + x] - gray[(y - 1) * imgSize + x];
+        final mag = math.sqrt(gx * gx + gy * gy);
+        if (mag == 0) continue;
+        var angle = math.atan2(gy, gx);
+        if (angle < 0) angle += math.pi; // 向きの正負は区別しない
+        final bin = (angle / math.pi * hogBins).floor().clamp(0, hogBins - 1);
+        final block = (y ~/ blockPx) * blocks + (x ~/ blockPx);
+        hog[block * hogBins + bin] += mag;
+      }
+    }
+    for (int b = 0; b < blocks * blocks; b++) {
+      double n = 0;
+      for (int k = 0; k < hogBins; k++) {
+        n += hog[b * hogBins + k] * hog[b * hogBins + k];
+      }
+      n = math.sqrt(n) + 1e-6;
+      for (int k = 0; k < hogBins; k++) {
+        hog[b * hogBins + k] /= n;
+      }
+    }
+    return hog;
   }
 }
 
@@ -172,16 +258,6 @@ class PcaModel {
       y += zj * pc2[j];
     }
     return (x: x, y: y);
-  }
-
-  /// 記述子を z-score 標準化（次元ごとの尺度差を吸収して比較を安定化）
-  List<double> standardize(List<double> v) {
-    final d = v.length;
-    final out = List<double>.filled(d, 0);
-    for (int j = 0; j < d; j++) {
-      out[j] = (v[j] - mean[j]) / std[j];
-    }
-    return out;
   }
 
   static List<double> _powerIteration(List<List<double>> c, int d) {

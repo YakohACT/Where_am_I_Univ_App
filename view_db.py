@@ -17,6 +17,8 @@ DBファイルパスを省略すると node_data.db を参照します。
     - wifi     : WiFi指紋 {bssid: rssi} のJSON（無ければ NULL）
     - z        : 階層（1=1階, 1.5=1↔2階の階段, 2=2階, ...）
     - node_key : 対応するグラフ上のノード "階:ID"（例 "1:ev1"。不明なら NULL）
+    - desc_version : vector を計算した画像記述子のバージョン（1=旧, 2=HOG追加）
+    - photo    : 記述子の計算元の写真（BLOB。表示・CSVではバイト数のみ）
 """
 
 import re
@@ -78,6 +80,9 @@ def main():
         if use_pandas:
             import pandas as pd
             df = pd.read_sql_query(f"SELECT * FROM {_quote_ident(t)}", conn)
+            # photo 列（写真のバイナリ）はバイト数だけにする
+            if "photo" in df.columns:
+                df["photo"] = df["photo"].apply(_photo_size)
             # vector 列は長いので先頭だけ表示
             if "vector" in df.columns:
                 df_disp = df.copy()
@@ -106,6 +111,8 @@ def main():
                 for col, val in zip(cols, row):
                     if col == "vector" and isinstance(val, str):
                         cells.append(_short_vector(val))
+                    elif col == "photo":
+                        cells.append(str(_photo_size(val)))
                     else:
                         cells.append(str(val))
                 print("\t".join(cells))
@@ -114,6 +121,13 @@ def main():
         print()
 
     conn.close()
+
+
+def _photo_size(v):
+    """写真BLOBをバイト数の表記にする"""
+    if v is None:
+        return None
+    return f"<{len(v)} bytes>"
 
 
 def _short_vector(v, n=40):

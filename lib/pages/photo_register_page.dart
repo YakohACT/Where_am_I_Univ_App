@@ -29,7 +29,10 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
   File? _captured;            // 撮影した静止画
   EstimationResult? _est;     // 推定結果
   NodePoint? _estPoint;       // 散布図に出す推定点
-  Map<String, int> _wifi = {}; // 撮影地点のWiFi指紋(bssid→rssi)
+  WifiScanResult _wifi = WifiScanResult.empty; // 撮影地点のWiFi指紋
+
+  /// 登録に使えるWiFi指紋があるか（今いる場所で取った新しい結果のみ）
+  bool get _hasWifi => _wifi.fresh && !_wifi.isEmpty;
   late double _floor = widget.target.floor.toDouble(); // 階層Z（1=1階, 1.5=階段, ...）
   bool _processing = false;
   bool _saved = false;
@@ -129,7 +132,7 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
       _captured = null;
       _est = null;
       _estPoint = null;
-      _wifi = {};
+      _wifi = WifiScanResult.empty;
       _saved = false;
     });
   }
@@ -160,7 +163,7 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
       _saved = true;
       _estPoint = point;
     });
-    final wifiMsg = _wifi.isEmpty ? '画像のみ' : 'WiFi ${_wifi.length}件併用';
+    final wifiMsg = _hasWifi ? 'WiFi ${_wifi.aps.length}件併用' : '画像のみ';
     final floorMsg = CampusMap.floorLabel(_floor);
     _showSnack(
       'DBに登録しました（ID: ${point.id} / ${point.name} / $floorMsg / $wifiMsg）',
@@ -265,22 +268,20 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          _wifi.isEmpty ? Icons.wifi_off : Icons.wifi,
+                          _hasWifi ? Icons.wifi : Icons.wifi_off,
                           size: 16,
-                          color: _wifi.isEmpty
-                              ? Colors.grey
-                              : AppColors.start,
+                          color: _hasWifi ? AppColors.start : Colors.grey,
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          _wifi.isEmpty
-                              ? 'WiFi指紋なし（画像のみで登録）'
-                              : 'WiFi指紋 ${_wifi.length}件を併用',
+                          _hasWifi
+                              ? 'WiFi指紋 ${_wifi.aps.length}件を併用'
+                              : 'WiFi指紋なし（画像のみで登録）',
                           style: TextStyle(
                             fontSize: 13,
-                            color: _wifi.isEmpty
-                                ? Colors.grey
-                                : const Color(0xFF2E7D32),
+                            color: _hasWifi
+                                ? const Color(0xFF2E7D32)
+                                : Colors.grey,
                           ),
                         ),
                       ],

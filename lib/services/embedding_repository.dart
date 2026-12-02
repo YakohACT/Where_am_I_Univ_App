@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -23,6 +24,12 @@ class EmbeddingRow {
   final Map<String, int> wifi; // bssid → rssi(dBm)。無ければ空
   final double z; // 階層（1=1階, 1.5=1↔2階の階段, 2=2階, ...）
 
+  /// [vector] を計算した記述子のバージョン（旧データは 1）
+  final int descVersion;
+
+  /// 記述子の計算元の写真（JPEG/PNG）。保存時のみ使い、一覧取得では読まない。
+  final Uint8List? photo;
+
   const EmbeddingRow({
     required this.id,
     required this.name,
@@ -32,6 +39,8 @@ class EmbeddingRow {
     required this.pcaY,
     required this.wifi,
     required this.z,
+    required this.descVersion,
+    this.photo,
   });
 
   bool get isBase => isBaseId(id);
@@ -41,7 +50,7 @@ class EmbeddingRow {
 class EmbeddingRepository {
   static const String _table = 'embeddings';
   static const String fileName = 'node_data.db';
-  static const int _schemaVersion = 4;
+  static const int _schemaVersion = 5;
 
   final Database _db;
   EmbeddingRepository._(this._db);
@@ -62,7 +71,9 @@ class EmbeddingRepository {
             pca_y REAL,
             wifi TEXT,
             z REAL DEFAULT 1,
-            node_key TEXT
+            node_key TEXT,
+            desc_version INTEGER DEFAULT 1,
+            photo BLOB
           )
         ''');
       },
@@ -80,6 +91,13 @@ class EmbeddingRepository {
         if (oldV < 4) {
           await db.execute('ALTER TABLE $_table ADD COLUMN node_key TEXT');
           await _backfillNodeKeys(db);
+        }
+        // v4 → v5: 記述子のバージョンと計算元の写真を保存する列を追加。
+        // 既存行は旧記述子(v1)。写真が無いため画像特徴は再計算できない（WiFiは使える）。
+        if (oldV < 5) {
+          await db.execute(
+              'ALTER TABLE $_table ADD COLUMN desc_version INTEGER DEFAULT 1');
+          await db.execute('ALTER TABLE $_table ADD COLUMN photo BLOB');
         }
       },
     );
@@ -114,13 +132,14 @@ class EmbeddingRepository {
     await batch.commit(noResult: true);
   }
 
-  /// 保存済みの既存ノード（id<[kCollectedIdStart]）の記述子を id → vector で返す
-  Future<Map<int, List<double>>> baseVectors() async {
+  /// 保存済みの既存ノード（id<[kCollectedIdStart]）のうち、記述子バージョンが
+  /// [descVersion] のものを id → vector で返す
+  Future<Map<int, List<double>>> baseVectors(int descVersion) async {
     final rows = await _db.query(
       _table,
       columns: ['id', 'vector'],
-      where: 'id < ?',
-      whereArgs: [kCollectedIdStart],
+      where: 'id < ? AND desc_version = ?',
+      whereArgs: [kCollectedIdStart, descVersion],
     );
     return {
       for (final r in rows)
@@ -139,6 +158,41 @@ class EmbeddingRepository {
     await batch.commit(noResult: true);
   }
 
+  /// 写真が保存されていて、記述子が [descVersion] より古い行（再計算の対象）
+  Future<List<({int id, Uint8List photo})>> rowsToRedescribe(
+      int descVersion) async {
+    final rows = await _db.query(
+      _table,
+      columns: ['id', 'photo'],
+      where: 'photo IS NOT NULL AND COALESCE(desc_version, 1) <> ?',
+      whereArgs: [descVersion],
+    );
+    return [
+      for (final r in rows) (id: r['id'] as int, photo: r['photo'] as Uint8List),
+    ];
+  }
+
+  /// 再計算した記述子・散布図座標で行を更新する
+  Future<void> updateVectors(
+      List<({int id, List<double> vector, double pcaX, double pcaY})> updates,
+      int descVersion) async {
+    final batch = _db.batch();
+    for (final u in updates) {
+      batch.update(
+        _table,
+        {
+          'vector': _encodeVector(u.vector),
+          'pca_x': u.pcaX,
+          'pca_y': u.pcaY,
+          'desc_version': descVersion,
+        },
+        where: 'id = ?',
+        whereArgs: [u.id],
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
   /// 収集データを1件追加し、採番したIDを返す。
   ///
   /// 既存 id<[kCollectedIdStart] と衝突しない連番を、トランザクション内で
@@ -151,6 +205,8 @@ class EmbeddingRepository {
     required double pcaY,
     required Map<String, int> wifi,
     required double z,
+    required int descVersion,
+    Uint8List? photo,
   }) {
     return _db.transaction<int>((txn) async {
       final next = Sqflite.firstIntValue(await txn.rawQuery(
@@ -169,6 +225,8 @@ class EmbeddingRepository {
           pcaY: pcaY,
           wifi: wifi,
           z: z,
+          descVersion: descVersion,
+          photo: photo,
         )),
         conflictAlgorithm: ConflictAlgorithm.abort,
       );
@@ -189,6 +247,7 @@ class EmbeddingRepository {
         'pca_y',
         'wifi',
         'z',
+        'desc_version',
       ],
       orderBy: 'id',
     );
@@ -207,11 +266,13 @@ class EmbeddingRepository {
         'id': r.id,
         'name': r.name,
         'node_key': r.nodeKey,
-        'vector': r.vector?.map((e) => e.toStringAsFixed(6)).join(','),
+        'vector': r.vector == null ? null : _encodeVector(r.vector!),
         'pca_x': r.pcaX,
         'pca_y': r.pcaY,
         'wifi': r.wifi.isEmpty ? null : jsonEncode(r.wifi),
         'z': r.z,
+        'desc_version': r.descVersion,
+        'photo': r.photo,
       };
 
   static EmbeddingRow _fromMap(Map<String, Object?> r) {
@@ -225,8 +286,12 @@ class EmbeddingRepository {
       pcaY: (r['pca_y'] as num?)?.toDouble() ?? 0,
       wifi: _decodeWifi(r['wifi'] as String?),
       z: (r['z'] as num?)?.toDouble() ?? 1.0,
+      descVersion: (r['desc_version'] as int?) ?? 1,
     );
   }
+
+  static String _encodeVector(List<double> v) =>
+      v.map((e) => e.toStringAsFixed(6)).join(',');
 
   static List<double> _parseVector(String s) =>
       s.split(',').map((e) => double.tryParse(e) ?? 0.0).toList();
