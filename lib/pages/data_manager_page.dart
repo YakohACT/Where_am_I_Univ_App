@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'location_service.dart';
+import '../data/campus_map.dart';
+import '../models/floor_graph.dart';
+import '../services/location_service.dart';
+import '../theme/app_colors.dart';
 
 /// データ管理画面。
 /// - スマホの画像ファイル（ギャラリー）からDBへアップロード
@@ -28,7 +31,13 @@ class _DataManagerPageState extends State<DataManagerPage> {
 
   Future<void> _reload() async {
     setState(() => _loading = true);
-    final list = await LocationService.instance.listEntries();
+    List<DbEntry> list = const [];
+    try {
+      list = await LocationService.instance.listEntries();
+    } catch (e) {
+      debugPrint('listEntries failed: $e');
+      if (mounted) _showSnack('データの読み込みに失敗しました');
+    }
     if (!mounted) return;
     setState(() {
       _entries = list;
@@ -36,14 +45,23 @@ class _DataManagerPageState extends State<DataManagerPage> {
     });
   }
 
+  void _showSnack(String message, {Duration? duration}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      duration: duration ?? const Duration(milliseconds: 4000),
+    ));
+  }
+
   // ─── 画像ファイルからアップロード ───────────────────────
   Future<void> _uploadFromFiles() async {
-    final List<XFile> files = await _picker.pickMultiImage();
+    // 記述子は 48×48 に縮小して使うので、端末側で縮小してから受け取る
+    final List<XFile> files =
+        await _picker.pickMultiImage(maxWidth: kAnalysisImageMaxWidth);
     if (files.isEmpty) return;
     if (!mounted) return;
 
-    // 登録名と階層を選択（既存ノード名から選ぶ or 自由入力）
-    final choice = await _askNameAndFloor();
+    // 登録先ノードと階層を選択（グラフ上のノードから選ぶ or 自由入力）
+    final choice = await _askTarget();
     if (choice == null || choice.name.isEmpty) return;
     final name = choice.name;
     final floor = choice.floor;
@@ -57,8 +75,8 @@ class _DataManagerPageState extends State<DataManagerPage> {
     for (int i = 0; i < files.length; i++) {
       try {
         final bytes = await File(files[i].path).readAsBytes();
-        final res = await LocationService.instance
-            .addFromImage(name: name, bytes: bytes, z: floor);
+        final res = await LocationService.instance.addFromImage(
+            name: name, nodeKey: choice.nodeKey, bytes: bytes, z: floor);
         if (res != null) {
           ok++;
         } else {
@@ -75,23 +93,22 @@ class _DataManagerPageState extends State<DataManagerPage> {
     setState(() => _busy = false);
     await _reload();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'アップロード完了: 成功 $ok 件 / 失敗 $fail 件（名前: $name / ${LocationService.floorLabel(floor)}）'),
-        duration: const Duration(seconds: 3),
-      ),
+    _showSnack(
+      'アップロード完了: 成功 $ok 件 / 失敗 $fail 件（名前: $name / ${CampusMap.floorLabel(floor)}）',
+      duration: const Duration(seconds: 3),
     );
   }
 
-  // 登録名と階層を選ぶダイアログ（既存ノード名のドロップダウン＋自由入力＋階層）
-  Future<({String name, double floor})?> _askNameAndFloor() async {
-    final names = LocationService.baseNodes.map((b) => b.name).toList();
-    String? selected = names.first;
-    double floor = 1.0;
+  // 登録先を選ぶダイアログ（全フロアのノードのドロップダウン＋自由入力＋階層）。
+  // ノードを選んだ場合は nodeKey も返し、推定時にグラフ上のノードへ対応付けられる。
+  Future<({String name, String? nodeKey, double floor})?> _askTarget() async {
+    final nodes = CampusMap.allNodes.toList();
+    NodeRef selected = nodes.first;
+    double floor = selected.floor.toDouble();
     final custom = TextEditingController();
 
-    return showDialog<({String name, double floor})>(
+    final result =
+        await showDialog<({String name, String? nodeKey, double floor})>(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
@@ -102,15 +119,23 @@ class _DataManagerPageState extends State<DataManagerPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('既存ノードから選択:'),
+                  const Text('ノードから選択:'),
                   DropdownButton<String>(
                     isExpanded: true,
-                    value: selected,
-                    items: names
-                        .map((n) =>
-                            DropdownMenuItem(value: n, child: Text(n)))
-                        .toList(),
-                    onChanged: (v) => setLocal(() => selected = v),
+                    value: selected.key,
+                    items: [
+                      for (final r in nodes)
+                        DropdownMenuItem(
+                          value: r.key,
+                          child: Text('${r.floor}階 ｜ ${r.node.label}'),
+                        ),
+                    ],
+                    onChanged: (key) => setLocal(() {
+                      final r = CampusMap.byKey(key);
+                      if (r == null) return;
+                      selected = r;
+                      floor = r.floor.toDouble();
+                    }),
                   ),
                   const SizedBox(height: 12),
                   const Text('または自由入力（入力時はこちらを優先）:'),
@@ -126,15 +151,15 @@ class _DataManagerPageState extends State<DataManagerPage> {
                   Row(
                     children: [
                       const Icon(Icons.layers_outlined,
-                          size: 18, color: Color(0xFF4A90E2)),
+                          size: 18, color: AppColors.primary),
                       const SizedBox(width: 6),
                       const Text('階層: '),
                       DropdownButton<double>(
                         value: floor,
-                        items: LocationService.floorOptions
+                        items: CampusMap.floorOptions
                             .map((z) => DropdownMenuItem(
                                   value: z,
-                                  child: Text(LocationService.floorLabel(z)),
+                                  child: Text(CampusMap.floorLabel(z)),
                                 ))
                             .toList(),
                         onChanged: (v) =>
@@ -151,10 +176,17 @@ class _DataManagerPageState extends State<DataManagerPage> {
                 ),
                 ElevatedButton(
                   onPressed: () {
-                    final name = custom.text.trim().isNotEmpty
-                        ? custom.text.trim()
-                        : (selected ?? '');
-                    Navigator.pop(ctx, (name: name, floor: floor));
+                    final typed = custom.text.trim();
+                    Navigator.pop(
+                      ctx,
+                      typed.isNotEmpty
+                          ? (name: typed, nodeKey: null, floor: floor)
+                          : (
+                              name: selected.node.label,
+                              nodeKey: selected.key,
+                              floor: floor,
+                            ),
+                    );
                   },
                   child: const Text('決定'),
                 ),
@@ -164,6 +196,8 @@ class _DataManagerPageState extends State<DataManagerPage> {
         );
       },
     );
+    // 閉じるアニメーション中もTextFieldが参照するため、controller はここで dispose しない
+    return result;
   }
 
   // ─── 削除 ──────────────────────────────────────────────
@@ -179,8 +213,8 @@ class _DataManagerPageState extends State<DataManagerPage> {
             child: const Text('キャンセル'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE53935)),
+            style:
+                ElevatedButton.styleFrom(backgroundColor: AppColors.goal),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('削除', style: TextStyle(color: Colors.white)),
           ),
@@ -188,16 +222,19 @@ class _DataManagerPageState extends State<DataManagerPage> {
       ),
     );
     if (ok != true) return;
-    await LocationService.instance.deleteEntry(e.id);
+    try {
+      await LocationService.instance.deleteEntry(e.id);
+    } catch (err) {
+      debugPrint('deleteEntry failed: $err');
+      if (mounted) _showSnack('削除に失敗しました');
+    }
     await _reload();
   }
 
   Future<void> _deleteAllCollected() async {
     final collected = _entries.where((e) => !e.isBase).length;
     if (collected == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('削除できる収集データがありません')),
-      );
+      _showSnack('削除できる収集データがありません');
       return;
     }
     final ok = await showDialog<bool>(
@@ -211,8 +248,8 @@ class _DataManagerPageState extends State<DataManagerPage> {
             child: const Text('キャンセル'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE53935)),
+            style:
+                ElevatedButton.styleFrom(backgroundColor: AppColors.goal),
             onPressed: () => Navigator.pop(ctx, true),
             child:
                 const Text('全削除', style: TextStyle(color: Colors.white)),
@@ -221,12 +258,17 @@ class _DataManagerPageState extends State<DataManagerPage> {
       ),
     );
     if (ok != true) return;
-    final n = await LocationService.instance.deleteAllCollected();
+    final int n;
+    try {
+      n = await LocationService.instance.deleteAllCollected();
+    } catch (err) {
+      debugPrint('deleteAllCollected failed: $err');
+      if (mounted) _showSnack('削除に失敗しました');
+      return;
+    }
     await _reload();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('収集データ $n 件を削除しました')),
-    );
+    _showSnack('収集データ $n 件を削除しました');
   }
 
   @override
@@ -261,7 +303,7 @@ class _DataManagerPageState extends State<DataManagerPage> {
               child: ElevatedButton.icon(
                 onPressed: _busy ? null : _uploadFromFiles,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4A90E2),
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   shape: const StadiumBorder(),
                 ),
@@ -283,9 +325,9 @@ class _DataManagerPageState extends State<DataManagerPage> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
               children: [
-                _chip('既存ノード $baseCount', const Color(0xFF4A90E2)),
+                _chip('既存ノード $baseCount', AppColors.primary),
                 const SizedBox(width: 8),
-                _chip('収集データ $collectedCount', const Color(0xFF4CAF50)),
+                _chip('収集データ $collectedCount', AppColors.start),
               ],
             ),
           ),
@@ -322,12 +364,16 @@ class _DataManagerPageState extends State<DataManagerPage> {
   }
 
   Widget _tile(DbEntry e) {
-    final wifi = e.wifiCount > 0 ? 'WiFi ${e.wifiCount}件' : '画像のみ';
+    // 照合に使える手がかり（旧形式で画像特徴が無い行は WiFi のみで照合される）
+    final cues = [
+      if (e.hasImageFeature) '画像' else '画像なし(旧形式)',
+      if (e.wifiCount > 0) 'WiFi ${e.wifiCount}件',
+    ].join('+');
+    final node = CampusMap.byKey(e.nodeKey);
+    final nodeText = node == null ? 'ノード未対応' : '${node.floor}階 ${node.node.id}';
     return ListTile(
       leading: CircleAvatar(
-        backgroundColor: e.isBase
-            ? const Color(0xFF4A90E2)
-            : const Color(0xFF4CAF50),
+        backgroundColor: e.isBase ? AppColors.primary : AppColors.start,
         child: Icon(
           e.isBase ? Icons.place : Icons.photo_camera_back,
           color: Colors.white,
@@ -337,8 +383,8 @@ class _DataManagerPageState extends State<DataManagerPage> {
       title: Text(e.name,
           style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(
-        'ID: ${e.id} ｜ ${LocationService.floorLabel(e.z)} ｜ '
-        'pca(${e.pcaX.toStringAsFixed(1)}, ${e.pcaY.toStringAsFixed(1)}) ｜ $wifi'
+        'ID: ${e.id} ｜ ${CampusMap.floorLabel(e.z)} ｜ $nodeText ｜ '
+        'pca(${e.pcaX.toStringAsFixed(1)}, ${e.pcaY.toStringAsFixed(1)}) ｜ $cues'
         '${e.isBase ? ' ｜ 既存' : ''}',
         style: const TextStyle(fontSize: 12),
       ),
@@ -348,8 +394,7 @@ class _DataManagerPageState extends State<DataManagerPage> {
               child: Icon(Icons.lock_outline, color: Colors.black26),
             )
           : IconButton(
-              icon: const Icon(Icons.delete_outline,
-                  color: Color(0xFFE53935)),
+              icon: const Icon(Icons.delete_outline, color: AppColors.goal),
               onPressed: () => _deleteOne(e),
             ),
     );

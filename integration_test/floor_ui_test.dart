@@ -3,14 +3,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:astar_pathfinder/main.dart';
+import 'package:astar_pathfinder/data/campus_map.dart';
+import 'package:astar_pathfinder/models/floor_graph.dart';
+import 'package:astar_pathfinder/pages/graph_page.dart';
+import 'package:astar_pathfinder/widgets/graph_painter.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   // 参照図基準の正規化座標(0〜1)を、実際の描画マッピングでタップする
   Future<void> tapNodeAt(WidgetTester tester, double nx, double ny,
-      [Size diagram = kFloor1Diagram]) async {
+      [Size diagram = CampusMap.floor1Diagram]) async {
     final paint = find.byWidgetPredicate(
         (w) => w is CustomPaint && w.painter is GraphPainter);
     final rect = tester.getRect(paint);
@@ -44,7 +47,7 @@ void main() {
     await tester.tap(find.text('🔼 上の階へ'));
     await tester.pumpAndSettle();
     expect(find.text('2階'), findsWidgets); // プルダウンが2階表示
-    await tapNodeAt(tester, 0.648, 0.080, kPdfDiagram); // 演習室
+    await tapNodeAt(tester, 0.648, 0.080, CampusMap.pdfDiagram); // 演習室
     expect(find.textContaining('ID:enshu'), findsOneWidget);
     expect(find.textContaining('階層:2階'), findsOneWidget);
 
@@ -53,7 +56,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('4階').last);
     await tester.pumpAndSettle();
-    await tapNodeAt(tester, 0.596, 0.541, kPdfDiagram); // サーバールーム
+    await tapNodeAt(tester, 0.596, 0.541, CampusMap.pdfDiagram); // サーバールーム
     expect(find.textContaining('ID:server'), findsOneWidget);
     expect(find.textContaining('階層:4階'), findsOneWidget);
 

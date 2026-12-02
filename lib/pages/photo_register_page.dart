@@ -2,21 +2,20 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'location_service.dart';
-import 'wifi_service.dart';
+import '../data/campus_map.dart';
+import '../models/floor_graph.dart';
+import '../services/location_service.dart';
+import '../services/wifi_service.dart';
+import '../theme/app_colors.dart';
 
 /// 「新しい写真の位置登録」画面。
 /// 上部: カメラライブプレビュー（撮影後は静止画）
 /// 下部: 対象ノードと他ノードの位置関係（PCA散布図）
 class PhotoRegisterPage extends StatefulWidget {
-  final int targetNodeId;
-  final String targetNodeName;
+  /// 写真を登録する対象ノード
+  final NodeRef target;
 
-  const PhotoRegisterPage({
-    super.key,
-    required this.targetNodeId,
-    required this.targetNodeName,
-  });
+  const PhotoRegisterPage({super.key, required this.target});
 
   @override
   State<PhotoRegisterPage> createState() => _PhotoRegisterPageState();
@@ -30,10 +29,15 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
   File? _captured;            // 撮影した静止画
   EstimationResult? _est;     // 推定結果
   NodePoint? _estPoint;       // 散布図に出す推定点
-  Map<String, int> _wifi = {}; // 撮影地点のWiFi指紋(bssid→rssi)
-  double _floor = 1.0;         // 階層Z（1=1階, 1.5=階段, 2=2階, ...）
+  WifiScanResult _wifi = WifiScanResult.empty; // 撮影地点のWiFi指紋
+
+  /// 登録に使えるWiFi指紋があるか（今いる場所で取った新しい結果のみ）
+  bool get _hasWifi => _wifi.fresh && !_wifi.isEmpty;
+  late double _floor = widget.target.floor.toDouble(); // 階層Z（1=1階, 1.5=階段, ...）
   bool _processing = false;
   bool _saved = false;
+
+  String get _targetName => widget.target.node.label;
 
   @override
   void initState() {
@@ -41,10 +45,18 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
     _initCamera();
   }
 
+  void _showSnack(String message, {Duration? duration}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      duration: duration ?? const Duration(milliseconds: 4000),
+    ));
+  }
+
   Future<void> _initCamera() async {
     try {
       final cameras = await availableCameras();
       if (cameras.isEmpty) {
+        if (!mounted) return;
         setState(() => _cameraError = 'カメラが見つかりません');
         return;
       }
@@ -80,29 +92,26 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
   Future<void> _captureAndEstimate() async {
     if (_camera == null || !_cameraReady || _processing) return;
     setState(() => _processing = true);
+    // 撮影地点のWiFi指紋（画像と併用して登録）。スキャン待ちの間に撮影・解析を進める
+    final wifiFuture = WifiService.instance.scan();
     try {
       final shot = await _camera!.takePicture();
       final bytes = await File(shot.path).readAsBytes();
-      final est = LocationService.instance.estimate(bytes);
+      final (est, wifi) =
+          await (LocationService.instance.estimate(bytes), wifiFuture).wait;
+      if (!mounted) return;
       if (est == null) {
         setState(() => _processing = false);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('画像を解析できませんでした')),
-          );
-        }
+        _showSnack('画像を解析できませんでした');
         return;
       }
-      // 撮影地点のWiFi指紋も取得（画像と併用して登録）
-      final wifi = await WifiService.instance.scan();
-      if (!mounted) return;
       setState(() {
         _captured = File(shot.path);
         _est = est;
         _wifi = wifi;
         _estPoint = NodePoint(
           id: -1,
-          name: widget.targetNodeName,
+          name: _targetName,
           pcaX: est.pcaX,
           pcaY: est.pcaY,
           isBase: false,
@@ -111,12 +120,9 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
       });
     } catch (e) {
       debugPrint('capture failed: $e');
+      if (!mounted) return;
       setState(() => _processing = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('撮影に失敗しました')),
-        );
-      }
+      _showSnack('撮影に失敗しました');
     }
   }
 
@@ -126,7 +132,7 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
       _captured = null;
       _est = null;
       _estPoint = null;
-      _wifi = {};
+      _wifi = WifiScanResult.empty;
       _saved = false;
     });
   }
@@ -135,26 +141,33 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
   Future<void> _saveToDb() async {
     if (_est == null || _saved) return;
     setState(() => _processing = true);
-    final point = await LocationService.instance.register(
-      name: widget.targetNodeName,
-      est: _est!,
-      wifi: _wifi,
-      z: _floor,
-    );
+    final NodePoint point;
+    try {
+      point = await LocationService.instance.register(
+        name: _targetName,
+        nodeKey: widget.target.key,
+        est: _est!,
+        wifi: _wifi,
+        z: _floor,
+      );
+    } catch (e) {
+      debugPrint('register failed: $e');
+      if (!mounted) return;
+      setState(() => _processing = false);
+      _showSnack('DBへの登録に失敗しました');
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _processing = false;
       _saved = true;
       _estPoint = point;
     });
-    final wifiMsg = _wifi.isEmpty ? '画像のみ' : 'WiFi ${_wifi.length}件併用';
-    final floorMsg = LocationService.floorLabel(_floor);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'DBに登録しました（ID: ${point.id} / ${point.name} / $floorMsg / $wifiMsg）'),
-        duration: const Duration(seconds: 3),
-      ),
+    final wifiMsg = _hasWifi ? 'WiFi ${_wifi.aps.length}件併用' : '画像のみ';
+    final floorMsg = CampusMap.floorLabel(_floor);
+    _showSnack(
+      'DBに登録しました（ID: ${point.id} / ${point.name} / $floorMsg / $wifiMsg）',
+      duration: const Duration(seconds: 3),
     );
   }
 
@@ -210,10 +223,10 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         const Icon(Icons.place,
-                            color: Color(0xFF4A90E2), size: 20),
+                            color: AppColors.primary, size: 20),
                         const SizedBox(width: 6),
                         Text(
-                          '対象ノード: ${widget.targetNodeName} (ID: ${widget.targetNodeId})',
+                          '対象ノード: $_targetName (${widget.target.floor}階 / ID: ${widget.target.node.id})',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
@@ -229,16 +242,16 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(Icons.layers_outlined,
-                          size: 18, color: Color(0xFF4A90E2)),
+                          size: 18, color: AppColors.primary),
                       const SizedBox(width: 6),
                       const Text('階層: ', style: TextStyle(fontSize: 14)),
                       DropdownButton<double>(
                         value: _floor,
                         isDense: true,
-                        items: LocationService.floorOptions
+                        items: CampusMap.floorOptions
                             .map((z) => DropdownMenuItem(
                                   value: z,
-                                  child: Text(LocationService.floorLabel(z)),
+                                  child: Text(CampusMap.floorLabel(z)),
                                 ))
                             .toList(),
                         onChanged: _saved
@@ -255,22 +268,20 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          _wifi.isEmpty ? Icons.wifi_off : Icons.wifi,
+                          _hasWifi ? Icons.wifi : Icons.wifi_off,
                           size: 16,
-                          color: _wifi.isEmpty
-                              ? Colors.grey
-                              : const Color(0xFF4CAF50),
+                          color: _hasWifi ? AppColors.start : Colors.grey,
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          _wifi.isEmpty
-                              ? 'WiFi指紋なし（画像のみで登録）'
-                              : 'WiFi指紋 ${_wifi.length}件を併用',
+                          _hasWifi
+                              ? 'WiFi指紋 ${_wifi.aps.length}件を併用'
+                              : 'WiFi指紋なし（画像のみで登録）',
                           style: TextStyle(
                             fontSize: 13,
-                            color: _wifi.isEmpty
-                                ? Colors.grey
-                                : const Color(0xFF2E7D32),
+                            color: _hasWifi
+                                ? const Color(0xFF2E7D32)
+                                : Colors.grey,
                           ),
                         ),
                       ],
@@ -290,7 +301,7 @@ class _PhotoRegisterPageState extends State<PhotoRegisterPage> {
                         size: Size.infinite,
                         painter: ScatterPainter(
                           points: LocationService.instance.basePoints,
-                          targetId: widget.targetNodeId,
+                          targetId: widget.target.node.baseId ?? -1,
                           estimated: _estPoint,
                         ),
                       ),
@@ -485,7 +496,7 @@ class ScatterPainter extends CustomPainter {
       final pos = toScreen(p);
       final isTarget = p.id == targetId;
       final color = isTarget
-          ? const Color(0xFFE53935)
+          ? AppColors.goal
           : _colorForId(p.id);
       final radius = isTarget ? 8.0 : 4.0;
 
@@ -503,7 +514,7 @@ class ScatterPainter extends CustomPainter {
         pos, 13,
         Paint()..color = const Color(0x33E53935),
       );
-      canvas.drawCircle(pos, 9, Paint()..color = const Color(0xFFE53935));
+      canvas.drawCircle(pos, 9, Paint()..color = AppColors.goal);
       canvas.drawCircle(
         pos, 9,
         Paint()
