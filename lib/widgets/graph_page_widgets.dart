@@ -20,7 +20,11 @@ class ResultBanner extends StatelessWidget {
           color: const Color(0xFF323232),
           borderRadius: BorderRadius.circular(14),
           boxShadow: const [
-            BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
+            BoxShadow(
+              color: Colors.black26,
+              blurRadius: 8,
+              offset: Offset(0, 3),
+            ),
           ],
         ),
         child: Row(
@@ -49,7 +53,11 @@ class ResultBanner extends StatelessWidget {
 class FloorSelector extends StatelessWidget {
   final int floor;
   final ValueChanged<int> onChanged;
-  const FloorSelector({super.key, required this.floor, required this.onChanged});
+  const FloorSelector({
+    super.key,
+    required this.floor,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -62,13 +70,21 @@ class FloorSelector extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: Colors.black26),
           boxShadow: const [
-            BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2)),
+            BoxShadow(
+              color: Colors.black12,
+              blurRadius: 4,
+              offset: Offset(0, 2),
+            ),
           ],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.layers_outlined, size: 18, color: AppColors.primary),
+            const Icon(
+              Icons.layers_outlined,
+              size: 18,
+              color: AppColors.primary,
+            ),
             const SizedBox(width: 4),
             DropdownButton<int>(
               value: floor,
@@ -268,6 +284,69 @@ class ActionButton extends StatelessWidget {
             height: 1.15,
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ─── 経路が通る階（右上）────────────────────────────────────────
+
+/// 階をまたぐ経路のとき、通る階を順に並べて表示する。タップでその階へ切り替える。
+class RouteFloorsBar extends StatelessWidget {
+  final List<int> floors; // 通る順（例: [1, 2, 3, 4]）
+  final int currentFloor;
+  final ValueChanged<int> onSelect;
+
+  const RouteFloorsBar({
+    super.key,
+    required this.floors,
+    required this.currentFloor,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[
+      const Icon(Icons.route, size: 16, color: AppColors.path),
+      const SizedBox(width: 4),
+    ];
+    for (int i = 0; i < floors.length; i++) {
+      if (i > 0) {
+        children.add(
+          const Icon(Icons.chevron_right, size: 16, color: Colors.black38),
+        );
+      }
+      final f = floors[i];
+      final isCurrent = f == currentFloor;
+      children.add(
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: isCurrent ? null : () => onSelect(f),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: isCurrent ? AppColors.path : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '$f階',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: isCurrent ? Colors.white : Colors.black87,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Material(
+      color: Colors.white,
+      elevation: 2,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
       ),
     );
   }

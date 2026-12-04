@@ -172,6 +172,20 @@ class CampusMap {
   /// 全フロア（階数の昇順）
   static const List<FloorGraph> floors = [floor1, floor2, floor3, floor4];
 
+  /// 階をまたいでつながる縦移動（EV・階段）。各リストは下の階から順に、
+  /// 隣り合う要素どうしが1階分の移動でつながる（ノードキー `floor:id`）。
+  static const List<List<String>> verticalShafts = [
+    ['1:ev1', '2:ev2', '3:ev3', '4:ev4'],
+    ['1:stair1', '2:stair2', '3:stair3', '4:stair4'],
+  ];
+
+  /// 1階分の縦移動のコスト（参照図のピクセル単位）。
+  ///
+  /// どの参照図の対角線の半分（1階の図で約453）より大きくしてある。これにより
+  /// 「同じ階の中で済む経路が、別の階を経由して短くなる」ことが無くなり、
+  /// 経路探索のヒューリスティック（同じ階なら直線距離）が過大評価にならない。
+  static const double floorChangeCost = 500;
+
   static int get minFloor => floors.first.floor;
   static int get maxFloor => floors.last.floor;
 
