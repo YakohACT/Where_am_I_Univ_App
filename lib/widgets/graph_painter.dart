@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 
 import '../models/floor_graph.dart';
+import '../pathfinding/astar.dart';
 import '../theme/app_colors.dart';
 
 /// フロアのグラフ（エッジ・ノード・ラベル・経路）を描画する。
@@ -9,14 +11,16 @@ class GraphPainter extends CustomPainter {
   final String? selectedNodeId;
   final String? startNodeId;
   final String? goalNodeId;
-  final List<String> path;
+
+  /// この階に表示する経路（階をまたぐ経路のうち、この階の部分）
+  final FloorRouteView route;
 
   const GraphPainter({
     required this.graph,
     this.selectedNodeId,
     this.startNodeId,
     this.goalNodeId,
-    this.path = const [],
+    this.route = FloorRouteView.empty,
   });
 
   @override
@@ -27,12 +31,7 @@ class GraphPainter extends CustomPainter {
     };
 
     // 経路エッジ集合
-    final pathEdgeSet = <String>{};
-    for (int i = 0; i < path.length - 1; i++) {
-      final a = path[i], b = path[i + 1];
-      pathEdgeSet.add('$a-$b');
-      pathEdgeSet.add('$b-$a');
-    }
+    final pathEdgeSet = route.edgeKeys;
 
     // ── エッジ描画 ──
     final normalEdge = Paint()
@@ -52,7 +51,7 @@ class GraphPainter extends CustomPainter {
     }
 
     // ── ノード & ラベル描画 ──
-    final pathSet = path.toSet();
+    final pathSet = route.nodeIds;
 
     for (final n in graph.nodes) {
       final p = pos[n.id]!;
@@ -139,5 +138,6 @@ class GraphPainter extends CustomPainter {
       old.selectedNodeId != selectedNodeId ||
       old.startNodeId != startNodeId ||
       old.goalNodeId != goalNodeId ||
-      old.path != path;
+      !setEquals(old.route.nodeIds, route.nodeIds) ||
+      !setEquals(old.route.edgeKeys, route.edgeKeys);
 }

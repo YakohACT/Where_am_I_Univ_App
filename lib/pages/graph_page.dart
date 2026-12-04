@@ -28,9 +28,11 @@ class _GraphPageState extends State<GraphPage> {
   FloorGraph get _graph => CampusMap.floorGraph(_floor) ?? CampusMap.floor1;
 
   FloorNode? _selectedNode;
-  String? _startNodeId;
-  String? _goalNodeId;
-  List<String> _path = [];
+
+  // 始点・目的地はノードキー（`floor:id`）で持つので、別の階どうしでもよい
+  String? _startKey;
+  String? _goalKey;
+  List<NodeRef> _route = const []; // 全階をまたぐ経路（始点→目的地）
 
   final ImagePicker _picker = ImagePicker();
 
@@ -140,8 +142,7 @@ class _GraphPageState extends State<GraphPage> {
 
     setState(() {
       if (ref != null) {
-        if (ref.floor != _floor) _resetRoute();
-        _floor = ref.floor; // 該当フロアへ切替
+        _floor = ref.floor; // 該当フロアへ切替（経路は保持）
         _selectedNode = ref.node; // 最類似ノードを選択状態に
       }
       _matchBanner =
@@ -199,50 +200,55 @@ class _GraphPageState extends State<GraphPage> {
     setState(() => _selectedNode = node); // null なら選択解除
   }
 
-  // 始点・目的地セット後に自動で経路探索
+  // 始点・目的地セット後に自動で経路探索（階をまたいでもよい）
   void _setStart(FloorNode node) {
+    final key = NodeRef(_floor, node).key;
     setState(() {
-      if (_startNodeId == node.id) {
-        _startNodeId = null;
+      if (_startKey == key) {
+        _startKey = null;
       } else {
-        if (_goalNodeId == node.id) _goalNodeId = null;
-        _startNodeId = node.id;
+        if (_goalKey == key) _goalKey = null;
+        _startKey = key;
       }
-      _updatePath();
+      _updateRoute();
     });
   }
 
   void _setGoal(FloorNode node) {
+    final key = NodeRef(_floor, node).key;
     setState(() {
-      if (_goalNodeId == node.id) {
-        _goalNodeId = null;
+      if (_goalKey == key) {
+        _goalKey = null;
       } else {
-        if (_startNodeId == node.id) _startNodeId = null;
-        _goalNodeId = node.id;
+        if (_startKey == key) _startKey = null;
+        _goalKey = key;
       }
-      _updatePath();
+      _updateRoute();
     });
   }
 
-  void _updatePath() {
-    _path = (_startNodeId != null && _goalNodeId != null)
-        ? findPathAStar(_graph, _startNodeId!, _goalNodeId!)
-        : [];
+  void _updateRoute() {
+    final start = _startKey, goal = _goalKey;
+    _route = (start != null && goal != null)
+        ? findRoute(start, goal)
+        : const [];
+    if (start != null && goal != null && _route.isEmpty) {
+      _showSnack('経路が見つかりませんでした');
+    }
   }
 
-  void _resetRoute() {
-    _selectedNode = null;
-    _startNodeId = null;
-    _goalNodeId = null;
-    _path = [];
+  /// 始点・目的地のうち、表示中の階にあるもののノードID
+  String? _idOnThisFloor(String? key) {
+    final ref = CampusMap.byKey(key);
+    return (ref != null && ref.floor == _floor) ? ref.node.id : null;
   }
 
-  // 階層を切り替える（選択・経路はクリア。階をまたぐ経路探索は未対応）
+  // 階層を切り替える（選択は解除。始点・目的地・経路は保持し、階ごとに表示する）
   void _changeFloor(int floor) {
     if (floor == _floor || CampusMap.floorGraph(floor) == null) return;
     setState(() {
       _floor = floor;
-      _resetRoute();
+      _selectedNode = null;
     });
   }
 
@@ -320,9 +326,9 @@ class _GraphPageState extends State<GraphPage> {
                                 painter: GraphPainter(
                                   graph: _graph,
                                   selectedNodeId: selected?.id,
-                                  startNodeId: _startNodeId,
-                                  goalNodeId: _goalNodeId,
-                                  path: _path,
+                                  startNodeId: _idOnThisFloor(_startKey),
+                                  goalNodeId: _idOnThisFloor(_goalKey),
+                                  route: FloorRouteView.of(_route, _floor),
                                 ),
                               ),
                             ),
@@ -349,6 +355,17 @@ class _GraphPageState extends State<GraphPage> {
                           onChanged: _changeFloor,
                         ),
                       ),
+                      // ── 右上: 経路が通る階（階をまたぐときのみ）──
+                      if (routeFloors(_route).length > 1)
+                        Positioned(
+                          top: 12,
+                          right: 12,
+                          child: RouteFloorsBar(
+                            floors: routeFloors(_route),
+                            currentFloor: _floor,
+                            onSelect: _changeFloor,
+                          ),
+                        ),
                     ],
                   ),
                 ),

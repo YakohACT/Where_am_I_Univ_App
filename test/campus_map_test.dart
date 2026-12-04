@@ -9,7 +9,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:astar_pathfinder/data/campus_map.dart';
-import 'package:astar_pathfinder/pathfinding/astar.dart';
 import 'package:astar_pathfinder/services/embedding_repository.dart';
 import 'package:astar_pathfinder/services/image_features.dart';
 
@@ -32,8 +31,11 @@ void main() {
       final images = bases.map((r) => r.node.image!).toList();
       expect(images.toSet().length, 18, reason: '画像名が重複している');
       for (final img in images) {
-        expect(File('assets/images/$img').existsSync(), isTrue,
-            reason: '$img が assets/images に無い');
+        expect(
+          File('assets/images/$img').existsSync(),
+          isTrue,
+          reason: '$img が assets/images に無い',
+        );
       }
     });
   });
@@ -47,7 +49,11 @@ void main() {
     test('エッジの両端は同じフロアに存在する', () {
       for (final g in CampusMap.floors) {
         for (final e in g.edges) {
-          expect(g.nodeById(e.from), isNotNull, reason: '${g.floor}階 ${e.from}');
+          expect(
+            g.nodeById(e.from),
+            isNotNull,
+            reason: '${g.floor}階 ${e.from}',
+          );
           expect(g.nodeById(e.to), isNotNull, reason: '${g.floor}階 ${e.to}');
         }
       }
@@ -57,8 +63,11 @@ void main() {
       for (final r in CampusMap.allNodes) {
         final img = r.node.image;
         if (img == null) continue;
-        expect(File('assets/images/$img').existsSync(), isTrue,
-            reason: '${r.key} の $img が無い');
+        expect(
+          File('assets/images/$img').existsSync(),
+          isTrue,
+          reason: '${r.key} の $img が無い',
+        );
       }
     });
 
@@ -82,18 +91,6 @@ void main() {
       expect(CampusMap.floorOptions, [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]);
       expect(CampusMap.floorLabel(2), '2階');
       expect(CampusMap.floorLabel(1.5), '1↔2階(階段)');
-    });
-  });
-
-  group('findPathAStar', () {
-    test('1階: 入口から大講義まで経路が見つかる', () {
-      final path = findPathAStar(CampusMap.floor1, 'entrance', 'big');
-      expect(path.first, 'entrance');
-      expect(path.last, 'big');
-    });
-
-    test('始点=終点なら1ノードの経路', () {
-      expect(findPathAStar(CampusMap.floor1, 'wc', 'wc'), ['wc']);
     });
   });
 

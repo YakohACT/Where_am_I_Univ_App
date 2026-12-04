@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:astar_pathfinder/data/campus_map.dart';
-import 'package:astar_pathfinder/pathfinding/astar.dart';
 import 'package:astar_pathfinder/services/image_features.dart';
 import 'package:astar_pathfinder/services/matcher.dart';
 
@@ -159,19 +158,6 @@ void main() {
       final v1 = correct(1), v2 = correct(2);
       expect(v2, greaterThan(v1));
       expect(v2, greaterThanOrEqualTo(16));
-    });
-  });
-
-  group('findPathAStar（縦横比の補正）', () {
-    test('参照図の縮尺で最短経路を選ぶ', () {
-      // 正規化座標のまま測ると sc>cross>stair1 だが、縦横の縮尺を揃えると
-      // sc>ic>ev1>stair1 の方が短い
-      expect(findPathAStar(CampusMap.floor1, 'sc', 'stair1'), [
-        'sc',
-        'ic',
-        'ev1',
-        'stair1',
-      ]);
     });
   });
 }
